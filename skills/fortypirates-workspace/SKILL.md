@@ -67,7 +67,8 @@ Every later command reads that file. **Never print the key**, never echo it into
 reply, never write it anywhere else. A `401` means it was revoked or expired —
 reconnect, don't retry the call.
 
-**Setting someone up from scratch?** `SETUP_PROMPT.md` beside this file is written for
+**Setting someone up from scratch?** `SETUP_PROMPT.md` beside this file in the repo
+(`skills/fortypirates-workspace/`; the MCP prompt carries only this file) is written for
 YOU, not for them: it names the exact install for each client, says which steps only a
 human can do (signing in, clicking Allow), and — the part worth keeping — refuses to let
 you call the setup done until `whoami` returns the account they expected. A 200 proves a
@@ -95,8 +96,10 @@ curl -s -H "authorization: Bearer $FP" \
 | jq '.items'
 ```
 
-**Search** is a filter over that list — there is no search endpoint. Match on `title`,
-narrow by `kind`:
+**Search your own saves** by filtering that list. Match on `title`, narrow by `kind`.
+(`POST /api/search` with `from: "saved"` runs the same search the in-app chat uses —
+`{kind: "poi", from: "saved", q}` → `{kind: "found", rows[]}` — but the list is the plain
+answer for "what did I save".)
 
 ```bash
 curl -s -H "authorization: Bearer $FP" \
@@ -124,7 +127,7 @@ mentions. Nothing is saved — you keep what the user wants, by name, with the l
 below.
 
 ```bash
-curl -s -X POST -H 'content-type: application/json' \
+curl -s -X POST -H "authorization: Bearer $FP" -H 'content-type: application/json' \
   -d '{"url":"https://www.youtube.com/watch?v=…","quick":true}' \
   https://fortypirates.com/api/content/extract-shape \
 | jq '{title: .data.videoTitle, place: .data.primaryLocation,
@@ -150,7 +153,7 @@ happens to each member:
 |---|---|---|
 | `poi` (default) | a place | looked up and saved with a photo |
 | `me` (or `experience`) | an ordered route through places | its `stops` are looked up, order kept; a `me` with no stops is dropped |
-| `food` `tip` `activity` `product` `event` `hotel` | a dish, a note, a thing to do, a place to stay | stored as given — nothing to look up |
+| `food` `tip` `activity` `product` `event` `hotel` `item` | a dish, a note, a thing to do, a place to stay, or a plain entry (photo · note · cost) | stored as given — nothing to look up |
 
 The minimum for any of them is a **name and a type**. A bare string is a place.
 Those are the only types read: any other `type` (or a member with no name) is
@@ -177,15 +180,15 @@ curl -s -X POST -H "authorization: Bearer $FP" -H 'content-type: application/jso
 
 Returns `{url, listUrl, mapUrl, planUrl, view, listId, saved[], experiences[], ingredients[], notFound[]}`.
 
-**One box, many doors.** A list, its map and a trip are the same thing opened
-differently. `view` picks which url comes back as `url`; all three always come back, so
-offering the other view costs nothing.
+**One box, many doors.** A list, its map and a trip are the same dropbox opened
+differently. `view` picks which url comes back as `url`; all of them always come back, so
+offering another view costs nothing.
 
 | `view` | what it makes | `url` |
 |---|---|---|
-| `list` (default) | a list | `/@user/{slug}` |
-| `map` | the same list, opened on the map | `/@user/{slug}/map` |
-| `plan` (or `trip`) | a **trip** — a list with a day-by-day plan | `/@user/{slug}/trip` |
+| `list` (default) | a dropbox of places | `/@user/{slug}` |
+| `map` | the same, opened beside its map | `/@user/{slug}/list/map` |
+| `plan` (or `trip`) | a **trip** — a dropbox with a day-by-day plan | `/@user/{slug}/plan` |
 
 Only `plan` changes what is stored: it adds the plan that makes the list a trip.
 Pass `days` (1–30, default 7) for how long it runs.
@@ -219,6 +222,99 @@ curl -s -X POST "${H[@]}" \
   tips don't count against it. Only places are looked up, so a list of dishes and
   tips is instant.
 - The list is PRIVATE by default.
+
+## A dropbox under `/api/boxes` — places, items, quotes, pictures
+
+A dropbox is a **box**: it starts as a list of places and gains add-ons (a plan of days, routes, trip details,
+polls). `/api/boxes` is its one prefix; the older paths below (`drawer/lists`, `lists/from-names`, `box/{id}/…`)
+still work. Auth everywhere: `authorization: Bearer $FP`.
+
+```bash
+B=https://fortypirates.com/api/boxes
+# Make a dropbox WITH its places and items in one call — names are matched on Google, items filed under their place.
+curl -s -X POST -H "authorization: Bearer $FP" -H 'content-type: application/json' "$B" -d '{
+  "name": "Romantic date night in LA",
+  "pois": [
+    { "type": "poi", "name": "The Little Door", "city": "Los Angeles",
+      "notes": [ { "text": "Ask for the garden patio when you book." },
+                 { "text": "Dinner at Little Door feels like eating inside an enchanted forest…", "quote": true,
+                   "source": { "url": "https://www.theinfatuation.com/…", "title": "The Infatuation", "author": "Brant Cox" } } ],
+      "images": [ { "url": "https://…/patio.jpg", "caption": "The garden patio", "source": { "url": "https://www.theinfatuation.com/…" } } ],
+      "cover": "google" },
+    { "type": "food", "name": "Caviar Service", "poiRef": "The Little Door", "description": "Buckwheat blini…",
+      "price": { "amount": 110, "currency": "USD" },
+      "notes": [ { "text": "Caviar, oysters with blood orange granita…", "quote": true, "source": { "url": "https://www.purewow.com/…", "author": "PureWow" } } ],
+      "images": [ { "url": "https://…/caviar.jpg", "source": { "url": "https://…" } } ] } ] }'
+# → { url, listId, saved[], notFound[], ingredients[] }
+```
+
+**What a place or item carries:**
+- `notes[]` — written by whoever builds the list. A note is the curator's own words, or — `quote: true` — words
+  copied verbatim from its `source` (`url`, `title`, `author`, `platform`). The page shows a quote as
+  "“…” — author · outlet", never as the curator's. A quote and a picture from the same page show as one card.
+- `images[]` — every picture gathered, each with its `source`; pictures not tied to a quote show as a photo strip.
+- `cover` — the card's picture: `"google"` (the place's own photo) or one of its image urls.
+- items only: `poiRef` (the place's name), `price: { amount, currency, note }`.
+Every image url is copied to our storage before it is saved; a url that cannot be fetched is dropped.
+
+| Do | Call |
+|---|---|
+| your dropboxes (with `count`, `hasPlan`, `url`) | `GET $B` |
+| make one (empty, or with `pois`) | `POST $B` |
+| read one (plus `hasPlan`, `trip`, per-place comment/vote `counts`) | `GET $B/{id}` |
+| rename, describe, cover, kind, view, trip details (merged) | `PATCH $B/{id}` `{ name?, description?, cover?, kind?, view?, trip?: { from, to, travelers, kids, kidAges, budget, currency, budgetLines } }` |
+| delete it (everything, its public page too) | `DELETE $B/{id}` |
+| add places and items | `POST $B/{id}/pois` `{ pois: [ … same shape … ] }` |
+| change one place's or item's notes, pictures, price, name | `PATCH $B/{id}/pois/{poiId}` `{ notes?, images?, price?, name?, remove? }` (`notes: []` takes your notes off; `{poiId}` = the box's own id for notes on the whole list; see "Your notes" below) |
+| take one out (its comments and votes are kept) | `DELETE $B/{id}/pois/{poiId}` |
+| read what people said and voted on a place (read only: votes and comments are people's own, never written by an assistant) | `GET $B/{id}/pois/{poiId}/comments` · counts per place on `GET $B/{id}` |
+| put them in order (or one view's order) | `PUT $B/{id}/pois/order` `{ ids[], lens? }` |
+| the plan's days | `GET`/`POST`/`DELETE $B/{id}/schedule` (see "The plan") |
+| a private copy | `POST $B/{id}/copy` |
+| polls, events, routes, RSVP, chat, sharing, Lexi's turns | `$B/{id}/polls`, `/events`, `/routes`, `/rsvp`, `/chat`, `/share`, `/remix` |
+
+### Your notes — on one place, or on the whole list
+
+What someone keeps for themselves while planning: why a place is on the list, the dishes to order, photos of the
+night, a link to the booking, what it cost. **Notes stay in the list.** They show on that list (the place's row, and
+the list's own notes) to the people it is shared with, and never on the place's public detail, which shows the same
+for everyone.
+
+Two levels, the same shapes for both. `{poiId}` is the place's id for a place's notes, or **the box's own id** for
+notes on the whole list (its plan, budget, bookings, photos).
+
+| Kind | What it is | Add | Change or remove |
+|---|---|---|---|
+| **Note** | the overall line, in your words | `PATCH $B/{id}/pois/{poiId}` `{ notes: [{ text }] }` | send `notes` again; `notes: []` takes it off |
+| **Photos** | pictures, each with a caption | `PATCH …` `{ images: [{ url, caption? }] }` (or `{ key }` from an upload) | a new caption: `{ images: [{ key, caption }] }`; out: `{ remove: [{ image: key }] }` |
+| **Link** | an article, booking or video, with your line | `PATCH …` `{ notes: [{ text, source: { url, title? } }] }` | out: `{ remove: [{ sourceUrl }] }` |
+| **Entry** | photo · note · cost (a dish, a ticket, a thing to do) | `POST $B/{id}/pois` `{ pois: [{ type: "item", name, poiRef?, description?, image?, price?: { amount, currency } }] }` | `PATCH $B/{id}/pois/{itemId}` `{ name?, notes?, images?, price? }` (`price: { amount: null }` clears it); `DELETE $B/{id}/pois/{itemId}` |
+
+- **One note each.** A place (and the list) holds ONE overall note: sending `notes: [{ text }]` again replaces it,
+  it does not add a second. A link is kept by its address: send the same `source.url` with new text to reword it; to
+  point at a different page, `remove` the old address and add the new one. A photo is kept by its picture.
+- **An entry under a place** names it in `poiRef`; with no `poiRef` the entry belongs to the whole list.
+- **A TikTok, Instagram or YouTube link** shows with the video's cover and plays in place. Pass the post's url as
+  the link's `source.url`; its cover is fetched for you.
+- **Read them back** (owner only): `GET $B/{id}?raw=1`. Notes, photos and links are in
+  `box_state_jsonb.mentions[]` with `sourceType: "owner"` and `placeId` (the place's id, or the box's own id). The
+  text (a note's line, a photo's caption) is in `highlight`; photos have `picture: true` and `image` (the stored key
+  to pass back as `key`), and links have `sourceUrl`. Entries are in `box_state_jsonb.items[]` (`poiRef` names their
+  place).
+
+```bash
+B=https://fortypirates.com/api/boxes; H=(-H "authorization: Bearer $FP" -H 'content-type: application/json')
+# a note and a photo on one place
+curl -s -X PATCH "${H[@]}" "$B/$ID/pois/ChIJ…" -d '{"notes":[{"text":"Book the garden patio."}],
+  "images":[{"url":"https://example.com/patio.jpg","caption":"Patio at dusk"}]}'
+# the list's own note and its booking link (the box's id twice)
+curl -s -X PATCH "${H[@]}" "$B/$ID/pois/$ID" -d '{"notes":[{"text":"Budget $400 for the night."},
+  {"text":"Dinner booking","source":{"url":"https://resy.com/…","title":"Resy"}}]}'
+# an entry under a place, and one for the whole list
+curl -s -X POST "${H[@]}" "$B/$ID/pois" -d '{"pois":[
+  {"type":"item","name":"Caviar service","poiRef":"The Little Door","price":{"amount":110,"currency":"USD"}},
+  {"type":"item","name":"Parking","description":"Valet on 3rd St","price":{"amount":20,"currency":"USD"}}]}'
+```
 
 ## Lists — everything is `POST /api/drawer/lists`
 
@@ -312,22 +408,64 @@ uploaded twice is stored once and returns the same key.
 and let the write path cache it, or upload the bytes. A signed Google or Instagram url
 expires, and a dead url and a broken proxy look identical from the far end.
 
+## Links into a dropbox — open it at the exact view
+
+Every view of a dropbox has its own address, so a link opens exactly there — hand the
+user the one that matches what you just did:
+
+| Link | Opens |
+|---|---|
+| `/@user/{slug}` | the dropbox's own view: its **plan** once it has trip dates, a route or a day, else its **places** |
+| `/@user/{slug}/list` | the places, as a grid |
+| `/@user/{slug}/list/map` | the places beside their map |
+| `/@user/{slug}/plan` | the plan — every day, the trip's dates, travelers, budget |
+| `/@user/{slug}/plan/day-2` | the plan, opened on Day 2 (day numbers count from the trip's first date) |
+
+- Built a day? Link `…/plan/day-N`, not the bare address. Added places? `…/list`.
+- An empty day opens its editor for the owner and anyone they let edit; a visitor gets the plan.
+- Old `…/trip` links still work — they open `…/plan`. `…/map` is the full-screen map;
+  for "the places on a map" use `…/list/map`.
+- Tool results carry these: `url`, `listUrl`, `mapUrl`, `planUrl`, and each day of
+  `get_plan`/`update_plan` its own `url`.
+
+## A dropbox is what is in it
+
+There is no state to set. A dropbox holds content, and each kind of content has a
+view — the link picks the view (above), and the bare link picks from the content:
+
+| What is in it | How it gets there | Where it shows |
+|---|---|---|
+| places and items | `create_list`, `add_to_list` | `…/list`, `…/list/map` |
+| routes | `add_route` | the plan |
+| the trip — dates, travelers, budget | `set_trip` (MCP) | the plan's header |
+| the days | `update_plan`, or `add_route` with a `date` | `…/plan`, `…/plan/day-N` |
+
+The bare link opens the plan once there is any of it — trip dates, a route, a day —
+and the places otherwise. So "plan a trip" is just adding the first piece: set the
+dates with `set_trip`, put places on days, and hand back `…/plan` (or `…/plan/day-1`).
+
+`set_trip` changes only the fields it is given — `from`, `to` (YYYY-MM-DD),
+`travelers`, `budget` + `currency`, `budgetLines` (`[{label, amount}]`) — and keeps the
+rest; `clear: true` takes the trip details off. Over HTTP it is
+`GET`/`POST /api/box/{id}/apps` with `{"appId":"trip","value":{…}}` (a POST replaces the
+whole trip, so read it first).
+
 ## What kind of box it is — `kind`
 
-Six kinds, and they are **views over one box plus a behaviour flag**. Nothing new is
+Seven kinds, and they are **views over one box plus a behaviour flag**. Nothing new is
 stored per kind, nothing is copied, and switching a kind never moves a place. Set it on
 create or any later write to `POST /api/drawer/lists`:
 
 ```bash
 curl -s -X POST "${H[@]}" \
-  -d "{\"lists\":[{\"id\":\"$ID\",\"name\":\"Best ramen in Tokyo\",\"kind\":\"ranked\",
+  -d "{\"lists\":[{\"id\":\"$ID\",\"name\":\"Kyoto with Mia and Sam\",\"kind\":\"ranked\",
         \"sequence\":[\"ChIJ…\",\"ChIJ…\"]}]}" $L
 ```
 
 | `kind` | what it is FOR | opens as |
 |---|---|---|
 | `list` | an unordered set — the order carries no meaning | list |
-| `ranked` | ordered by **judgement**: best first. An opinion, not a path | ranked |
+| `ranked` | the **travel dropbox**, shown as "Trip": places the owner and the friends they invited drop in, in the owner's order. Votes and chat are on | ranked |
 | `route` | ordered by **geography**: the order you would travel it, drawn on the map as a line | route |
 | `trip` | a route with a schedule — days, and places placed on them | trip |
 | `poll` | a set people vote on. With `autoRank: true` the votes decide the order | ranked |
@@ -335,22 +473,31 @@ curl -s -X POST "${H[@]}" \
 | `event` | a set with a date and an invitation — people RSVP | list |
 
 **`ranked` vs `route` is the choice to get right.** Both are ordered and they use the
-same `sequence` field, so nothing stops you picking either — but they mean opposite
-things. "The ten best bakeries" is `ranked`: #1 is the best one, and drawing a line
-through them produces a nonsense journey. "Saturday in Shimokitazawa" is `route`: the
-order is where you walk, and calling the first stop "the best" is a claim nobody made.
-If the order came from an *opinion*, it is `ranked`; if it came from a *map*, it is
-`route`.
+same `sequence` field, but they are different things. `ranked` is the travel dropbox
+(the stored value stays `ranked`; the app calls it "Trip"): a box the owner and their
+invited friends fill together, vote on and talk about. "Kyoto with Mia and Sam" is
+`ranked`. `route` is ordered by geography: "Saturday in Shimokitazawa" is the order you
+walk, drawn on the map as a line. If people are going to add to it, vote and chat, it
+is `ranked`; if the order came from a *map*, it is `route`.
+
+**A travel dropbox from what the user saved** is one call over MCP:
+`list_from_saved {name, city, view:"trip", days}` picks the saved places, makes a
+`ranked` box (as the grid's "Trip from selection" does) and lays them out on the
+days. Over HTTP it is three: take ids from `snapshot?picker=1`, create with
+`{"kind":"ranked","defaultView":"ranked","ingredientIds":[…]}` as above, then lay out
+the days with `POST /api/boxes/{id}/schedule` (see the plan, below).
 
 - **`defaultView`** overrides how it opens — `list`, `ranked`, `route` or `trip`. Omit
   it and the kind decides (a poll opens ranked, a group opens as a list). Send it only
   when you want a presentation the kind does not imply.
 - **An unknown kind is a `400`** naming the valid ones, not a box that opens blank. The
   same for an unknown `defaultView`. Nothing in the request is written when one fails.
-- **A kind is never a permission.** Private/friends/public, comments and voting are
-  share settings and live in the share sheet. Making a box `group` does not let anyone
-  in; it says what the box is, not who may see it.
-- **The order of a ranked list and the order of a route are separate.** `sequences`
+- **A kind is never a permission.** Private/friends/public is a share setting and
+  lives in the share sheet. Making a box `group` does not let anyone in; it says what
+  the box is, not who may see it.
+- **Votes and chat come from the kind**, not from a switch. `ranked`, `trip` and
+  `poll` take votes; only `ranked` and `trip` (the travel dropbox) have chat.
+- **The dropbox's order and the order of a route are separate.** `sequences`
   keys one order per lens — `{"sequences":{"ranked":[…]}}` leaves the route's order
   alone, and the reverse. `sequence` stays the box's order of record for everything
   else.
@@ -365,16 +512,17 @@ B=https://fortypirates.com/api/box/$ID
 # what people have said — comments, votes, rsvps (participants only)
 curl -s -H "authorization: Bearer $FP" $B/engagement
 
-# the ballots over this box
-curl -s -H "authorization: Bearer $FP" $B/polls
+# start a ballot over some of its members (at least two). There is no GET:
+# the box's polls come back on the list read, `.polls` of /api/lists/$USERNAME/$ID
+curl -s -X POST "${H[@]}" -d '{"title":"Dinner on day 1?","memberIds":["ChIJ…","ChIJ…"]}' $B/polls
 
 # an invitation's guest list, and answering one
 curl -s -X POST "${H[@]}" -d '{"eventId":"evt_…","answer":"going","plus":1}' $B/rsvp
 ```
 
-`answer` is `going` | `maybe` | `no`, or `null` to withdraw. Voting and RSVPs need the
-box's engagement setting on — a box that is not taking answers replies `403`, and that
-is the share sheet's decision, not something the kind can grant.
+`answer` is `going` | `maybe` | `no`, or `null` to withdraw. Votes come from the box's
+kind: a `ranked`, `trip` or `poll` box takes them and every other kind does not. There
+is no switch to turn them on; make it a travel dropbox (`kind: "ranked"`) or a poll.
 
 Reading one list's contents — resolves each member from its source document, so this is
 where the creator commentary and notes live:
@@ -460,6 +608,41 @@ curl -s -X DELETE "${H[@]}" "https://fortypirates.com/api/boxes/$LIST_ID/schedul
 You are the one arranging it: group by neighbourhood, keep travel between stops short,
 temples and markets early, bars late. Read the schedule back and tell the user the shape
 of each day, not the JSON.
+
+## Search — `POST /api/search`, Lexi's one search
+
+The search the in-app chat (Lexi) runs: one call, a kind of thing × where to look.
+
+```bash
+curl -s -X POST -H "authorization: Bearer $FP" -H 'content-type: application/json' \
+  https://fortypirates.com/api/search -d '{ "kind": "poi", "from": "friends", "q": "ramen", "city": "tokyo" }'
+# → { kind: "found", label, rows[], answer?, notes[] } | { kind: "ask", ask } | { kind: "error", error }
+```
+
+- `kind`: `poi` · `hotel` · `flight` · `activity`.
+- `from`: `saved` (what they saved) · `dropbox` (one dropbox: `listId`) · `friends` (`who` narrows to one) ·
+  `followings` (creators they follow) · `nearby` (`near: "lat,lng"`, or around a `listId`) · `map` (the area on
+  screen) · `search` (anywhere, by name or in a `city`).
+- `q` — the words; `city`; `like` — "something like X"; for offers, `origin`, `people` and the trip dates.
+
+**Searches that cost money need an admin or agent key.** Over an API key, these answer `403` for a regular
+account: Google place searches (`from: nearby`, or `map` / `search` with no words), every offer `kind`
+(`hotel`, `flight`, `activity`), video search and web search below, and the MCP tools `search_places` and
+`find_places_nearby`. A regular account's key keeps everything free: its own saves, lists, friends and
+followings, and building and editing its Dropboxes. In the app (signed in, Lexi) nothing changes.
+
+**Videos about something** — YouTube, TikTok or Instagram, as Lexi's video search finds them (admin or agent key):
+
+```bash
+curl -s -H "authorization: Bearer $FP" "https://fortypirates.com/api/social-search?social=tiktok&q=romantic+dinner+los+angeles"
+```
+
+`social` is `youtube`, `tiktok` or `instagram`. A video's places come from `extract_from_url` (or
+`/api/content/extract-shape`) on its url.
+
+**The web** — `GET /api/web-search?q=…` (admin or agent key), for a fact to answer from or articles to read.
+- Signed out it searches the world only. A search that reaches Google (`nearby`, or `map`/`search` with no
+  words) costs tokens; a word search of our own places is free.
 
 ## Friends, creators, and where they have been
 
@@ -779,9 +962,15 @@ place lookup, photos and the shareable view.
    **name**, a **city**, and a **note** saying why it belongs (the scene, the
    episode, what to look for).
 
-2. **Cite the source.** When a place came from an article, carry `sourceName`
-   (the site or author) and `sourceUrl` (the article, not the homepage) so it
-   renders in that source's voice with a link and a favicon.
+2. **Cite every source.** When a place came from an article or a video, carry
+   it. One source: `note` + `sourceName` (the site or author) + `sourceUrl` (the
+   article, not the homepage). **Several sources on one place** — a ski resort
+   three articles and a video all rank — go in `notes[]`, one entry each:
+   `{"text": what THAT source says about the place, "source": {"url", "title",
+   "author", "platform", "publishedAt"}}`. The place's card lists them under
+   **References**, each opening its source: an article in a new tab, a
+   YouTube/TikTok/Instagram link playing in place. Write `text` as that source's
+   highlight in a sentence or two — not a summary of all of them.
 
 3. **Save the whole set in one call** with `POST /api/lists/from-names` — or the
    MCP `create_list` tool, which calls the same thing. Pass `view: "map"` for a
@@ -821,15 +1010,15 @@ curl -s -X POST -H "authorization: Bearer $FP" -H 'content-type: application/jso
     ]
   }' \
   https://fortypirates.com/api/lists/from-names
-# → { url: "/@you/lost-in-translation-real-locations/map", listId: "…", saved: [...], notFound: [], … }
+# → { url: "/@you/lost-in-translation-real-locations/list/map", listId: "…", saved: [...], notFound: [], … }
 ```
 
 Cite what you actually read — `sourceName` + `sourceUrl` on a place turns its
 `note` into that source's voice, linked, with the site's favicon. Carry the
 article you opened, never a homepage or a url you assembled.
 
-The response hands back `url` (the map), `listUrl`, `mapUrl` and `planUrl` — all
-three views of the same list. See "Building a list" above for the full shape.
+The response hands back `url` (the map), `listUrl`, `mapUrl` and `planUrl` — the views
+of the same dropbox (see "Links into a dropbox"). See "Building a list" above for the full shape.
 
 Partial success is normal and comes back as HTTP 200: any name the API could not
 ground to a real place lands in `notFound[]` while the rest are saved. Read
@@ -866,20 +1055,25 @@ call worked.
 | tool | what it does |
 |---|---|
 | `whoami` | Which account this connection resolves to, and what is in it. Call it first. |
+| `workspace_stats` | How much is saved: counts by type, lists and trips, the top cities. No arguments. |
 | `search_saved_places` | Search what the user already saved — by name, kind, or both. |
 | `extract_from_url` | Read a video or article into ingredients. Nothing is saved. |
 | `my_lists` | The user's lists, with counts. A trip shows `isTrip`. |
 | `get_list` | What is inside one list — places, dishes, tips, experiences. |
+| `list_from_saved` | A list or a travel dropbox from what the user SAVED, in one call — by city, name words and/or type. `view: "trip"` makes a `ranked` box with votes and chat on, laid out on `days`. |
 | `create_list` | Build a new list, map or trip from names. |
 | `add_to_list` | Add members to an existing list. |
 | `remove_from_list` | Remove one member by id. |
 | `set_list_sequence` | Put a list in order, or clear the order. |
-| `set_list_kind` | Say what a list IS — ranked, route, poll, group, event, trip. |
+| `set_list_kind` | Say what a list IS — ranked (the travel dropbox, "Trip"), route, poll, group, event, trip. |
+| `set_trip` | A dropbox's trip details — dates, travelers, budget and its breakdown. |
 | `delete_list` | Delete a whole list (destructive). |
 | `get_plan` | Read a trip's day-by-day schedule. |
 | `update_plan` | Put things on days — schedule, move, unschedule. |
 | `delete_plan` | Drop a trip's plan, turning it back into a plain list. |
-| `search_places` | Discover places other people shared — the public side. |
+| `add_route` | Save a named route through places already on a list; a `date` makes it that day of the trip. |
+| `search_places` | Discover places — the public side. Creators' published places first, then Google when they have none: pass a `query`, `city` or `near`. For a kind of place around somewhere, `find_places_nearby`. To save places you already know, name them in `create_list`. Costs tokens. |
+| `find_places_nearby` | A kind of place (`coffee`, `ramen`) around a list's places or a `"lat,lng"` — creators' places first, then Google Maps with ratings. Costs tokens. |
 | `my_people` | The user's friends, and the creators they follow — two lists, never one. |
 | `friends_places` | Where the user's friends have been. Pass a `city`. |
 | `creator_places` | What the creators they follow recommend. A `handle` narrows it to one. |
@@ -896,9 +1090,16 @@ separate `friends[]` and `creators[]`), and so must your answer: "@eatLA has bee
 a publication's recommendation, "Mia has been" is someone they know. Never add the two
 into one number.
 
+**Agent accounts** (a bot's key, role `agent`) get only part of this table: the reads,
+`search_places`, `find_places_nearby`, `create_list`, `add_to_list`, `list_from_saved` and
+`extract_from_url`. Any other tool answers "Agent accounts cannot run …" (`AGENT_TOOLS` in
+`apps/web/lib/auth/agent.ts`). Over HTTP an agent builds its Dropboxes like any user: create, add places and
+items, notes, photos and links at both levels, take members out, reorder, rename (`/api/boxes`, "Your notes"
+above). It reads votes and comments but never writes them, and it cannot delete a Dropbox or reach the admin API.
+
 These tools wrap the same workspace verbs documented above, but they are **not** a
 1:1 rename of the HTTP parameters. `search_places` takes `query`, `city`, `near`,
-`radiusMiles` (default 3) and a singular `kind` where the filter route takes `q`,
+`radiusMiles` (default 3, and only without a `query` — a named search ignores it) and a singular `kind` where the filter route takes `q`,
 `chips`, `radiusMi` and a plural `kinds`. A wrong argument
 name is silently ignored, not rejected — read `tools/list` for each tool's exact
 schema rather than translating from the HTTP section.
@@ -945,8 +1146,11 @@ whatever this file says today; an unsynced prompt answers
 ## Whose search, whose extraction
 
 If you already have web search or page fetch, use yours. The user's workspace
-API is free infrastructure: saving, listing, arranging, sharing — none of that
-costs extraction budget.
+API is free: saving, listing, arranging, sharing cost nothing. Three things spend the
+account's tokens: reading a post (`extract_from_url` / `POST /api/content/extract-shape`),
+and searching places that reach Google (`search_places`, `find_places_nearby`, and
+`POST /api/search` when it searches nearby or a map area without words). A call with no
+tokens left is refused, not half-done.
 
 Forty Pirates' own `extract_from_url` (or the equivalent
 `POST /api/content/extract-shape`) is the fallback for what nothing else can do:
@@ -954,8 +1158,8 @@ reading a TikTok, Instagram reel, or YouTube video that most models cannot watch
 or fetch. When the user pastes a social video link and you have no way to read it
 yourself, that is when extraction earns its keep.
 
-The boundary is capability, not price. Extraction may be limited in future, so
-prefer your own tools when they can reach the content.
+The boundary is capability first, then price: extraction costs tokens, so prefer your own
+tools when they can reach the content.
 
 ## Rules
 

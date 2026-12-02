@@ -30,6 +30,11 @@ this, and wait:
 4. Leave the OAuth fields under *Advanced settings* empty — they are optional
 5. Add, then sign in and click **Allow**
 
+The connector brings the tools. The full playbook (how to build and edit Dropboxes, notes, search) comes with it
+as a prompt named **Work with the user's saved places and lists** (`fortypirates-workspace`): tell the user to
+add it to the chat from the prompts / attachments menu whenever they want the assistant to work in their
+workspace in depth.
+
 **Anything else that speaks MCP** — point it at `https://fortypirates.com/api/mcp`
 using that client's own configuration. Do not invent a config format, and do not use a
 different endpoint.
@@ -44,6 +49,16 @@ different endpoint.
    passes through a chat transcript is a key that has leaked.
 3. If the client must restart before it will load a new server, say exactly what needs
    restarting, and carry on with this setup afterwards.
+
+## An agent account (research and building at scale)
+
+A research agent runs on an **agent account**, not a person's. Its key is made by a Forty Pirates admin
+(Admin → Users → Agents) and handed to the agent's environment as `FP` — never through a chat. With it the
+agent builds and edits its Dropboxes like any user (places, entries, notes, photos, links at the place and
+Dropbox level), and it may run the searches that cost money: Google place searches, hotel / flight / activity
+offers, video search and web search. A regular person's key keeps everything free; those paid searches answer
+`403` for it. An agent reads votes and comments but never writes them. What an agent account puts in its
+Dropboxes becomes shared research on each place, shown to everyone.
 
 ## Verify it, and do not skip this
 
@@ -77,7 +92,7 @@ the setup complete without both an authorised connection and a `whoami` that ret
 intended account.
 
 - **401** — the key was revoked or expired. Reconnect; do not retry the same call.
-- **404 on a list** — the id is stale. Re-read `my_lists` (trips need `includeTrips`).
+- **404 on a list** — the id is stale. Re-read `my_lists` (it includes trips; over HTTP, `/api/drawer/lists` needs `?includeTrips=1`).
 - **The wrong account** — the user is signed into a different Forty Pirates account in
   that browser. They can disconnect at https://fortypirates.com/settings/cli and
   approve again as the right one.
